@@ -189,7 +189,7 @@ func TestRenderScheduleWeekGridAndOtherItems(t *testing.T) {
 	if strings.Contains(rendered, "周日") || strings.Contains(rendered, "Free") {
 		t.Fatalf("renderScheduleWeek should hide empty weekend columns and Free labels:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "高等数学与线性...") {
+	if !strings.Contains(rendered, "高等数学与线...") {
 		t.Fatalf("renderScheduleWeek output should truncate wide CJK names:\n%s", rendered)
 	}
 	if strings.Contains(rendered, "…") {
@@ -214,7 +214,7 @@ func TestTruncateForWeekCell(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		if got := truncateForWeekCell(tt.input); got != tt.want {
+		if got := truncateForWeekCell(tt.input, weekCellMaxWidth); got != tt.want {
 			t.Fatalf("truncateForWeekCell(%q) = %q, want %q", tt.input, got, tt.want)
 		}
 	}
@@ -232,7 +232,7 @@ func TestAbbreviateCourseName(t *testing.T) {
 		{input: "AP Computer Science A", want: "AP CS A"},
 	}
 	for _, tt := range tests {
-		if got := abbreviateCourseName(tt.input); got != tt.want {
+		if got := abbreviateCourseName(tt.input, weekCellMaxWidth); got != tt.want {
 			t.Fatalf("abbreviateCourseName(%q) = %q, want %q", tt.input, got, tt.want)
 		}
 	}

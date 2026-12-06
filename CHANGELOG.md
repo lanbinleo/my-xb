@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.4.0 - 2026-12-06
+
+### Features
+
+- Added noninteractive JSON and plain text to day, week, now, next and attendance. Set an agent-wide default with `MYXB_FORMAT`.
+- Save today's complete timetable with `myxb day today --json -o today.json`. GPA JSON and plain output now automatically skip prompts and update notices.
+
+### Changes / Bug Fixes
+
+- Fit weekly grids, daily timetables, GPA and attendance to the terminal width. Split wide weeks into date groups and preserve UTF-8 in formatted GPA tables.
+- Show task categories as a tree with separate pending and ungraded states in the interactive GPA report.
+
 ## v1.3.0 - 2026-10-18
 
 ### Features

@@ -52,7 +52,7 @@ func bold(text string) string {
 }
 
 func printSuccess(msg string) {
-	fmt.Println(green("✓"), msg)
+	fmt.Println(wrapDisplay(green("✓")+" "+msg, terminalWidth()))
 }
 
 func printError(msg string) {
@@ -60,11 +60,11 @@ func printError(msg string) {
 }
 
 func printInfo(msg string) {
-	fmt.Println(blue("i"), msg)
+	fmt.Println(wrapDisplay(blue("i")+" "+msg, terminalWidth()))
 }
 
 func printWarning(msg string) {
-	fmt.Println(yellow("!"), msg)
+	fmt.Println(wrapDisplay(yellow("!")+" "+msg, terminalWidth()))
 }
 
 func printBanner(version string) {

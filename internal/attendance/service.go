@@ -20,13 +20,13 @@ type Provider interface {
 
 // SubjectRow is a rendered-ready per-subject attendance summary.
 type SubjectRow struct {
-	Name        string
-	Normal      int
-	Late        int
-	EarlyLeave  int
-	Absent      int
-	Total       int
-	RatePercent float64
+	Name        string  `json:"name"`
+	Normal      int     `json:"normal"`
+	Late        int     `json:"late"`
+	EarlyLeave  int     `json:"early_leave"`
+	Absent      int     `json:"absent"`
+	Total       int     `json:"total"`
+	RatePercent float64 `json:"rate_percent"`
 }
 
 // YearView is the attendance summary for one school year.

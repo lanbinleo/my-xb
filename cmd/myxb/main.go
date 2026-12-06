@@ -11,19 +11,19 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-var version = "1.3.0"
+var version = "1.4.0"
 
 // skipUpdateCheck is set by commands that should not trigger the automatic
 // update notice (update itself, or machine-readable --clean output).
 var skipUpdateCheck bool
 
-func main() {
-	cmd := &cli.Command{
+func newCLI() *cli.Command {
+	root := &cli.Command{
 		Name:    "myxb",
 		Usage:   "GPA Calculator & Score Tracker for Xiaobao",
 		Version: version,
 		Description: "Running 'myxb' with no command calculates your GPA (same as 'myxb gpa').\n" +
-			"See 'myxb gpa --help' for GPA options and 'myxb week --help' for timetable options.",
+			"Reports accept --json or --plain for automation. See 'myxb gpa --help' and 'myxb week --help'.",
 		// Root keeps the GPA flags so 'myxb -t' and friends keep working, but
 		// hides them: they belong to 'myxb gpa --help'.
 		Flags: gpaFlags(true),
@@ -80,22 +80,28 @@ func main() {
 			return nil
 		},
 	}
+	// The CLI framework otherwise prints command help to stdout on a parse error.
+	// Scripts should receive the same empty stdout as for authentication errors.
+	setUsageErrorHandler(root)
+	return root
+}
 
-	if err := cmd.Run(context.Background(), normalizeCLIArgs(os.Args)); err != nil {
-		printError(err.Error())
+func setUsageErrorHandler(cmd *cli.Command) {
+	cmd.OnUsageError = func(_ context.Context, _ *cli.Command, err error, _ bool) error { return err }
+	for _, child := range cmd.Commands {
+		setUsageErrorHandler(child)
+	}
+}
+
+func main() {
+	if err := newCLI().Run(context.Background(), normalizeCLIArgs(os.Args)); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
 func gpaFlags(hidden bool) []cli.Flag {
-	return []cli.Flag{
-		&cli.StringFlag{
-			Name:    "formatted",
-			Aliases: []string{"f"},
-			Usage:   "Output format only: table, plain, markdown, or json (bare -f defaults to table)",
-			Hidden:  hidden,
-			Local:   true,
-		},
+	return append(reportFlags(hidden),
 		&cli.BoolFlag{
 			Name:    "tasks",
 			Aliases: []string{"t"},
@@ -123,14 +129,7 @@ func gpaFlags(hidden bool) []cli.Flag {
 			Hidden:  hidden,
 			Local:   true,
 		},
-		&cli.StringFlag{
-			Name:    "export",
-			Aliases: []string{"e"},
-			Usage:   "Export output to Desktop by default, or to a provided directory/file path",
-			Hidden:  hidden,
-			Local:   true,
-		},
-	}
+	)
 }
 
 func runGPACommand(c *cli.Command) error {
@@ -143,8 +142,7 @@ func runGPACommand(c *cli.Command) error {
 	} else {
 		skipUpdateCheck = true
 	}
-	runGPA(opts)
-	return nil
+	return runGPA(opts)
 }
 
 func ensureLogin(verbose bool) (*api.API, error) {
@@ -182,13 +180,10 @@ func ensureLogin(verbose bool) (*api.API, error) {
 	return nil, fmt.Errorf("not logged in")
 }
 
-func runGPA(opts gpaCommandOptions) {
+func runGPA(opts gpaCommandOptions) error {
 	apiClient, err := ensureLogin(!opts.suppressProgress())
 	if err != nil {
-		printError("You need to login first")
-		fmt.Println()
-		printInfo("Run: myxb login")
-		os.Exit(1)
+		return fmt.Errorf("%w (run 'myxb login' first)", err)
 	}
 
 	if !opts.suppressProgress() {
@@ -196,7 +191,7 @@ func runGPA(opts gpaCommandOptions) {
 		fmt.Println()
 	}
 
-	calculateGPA(apiClient, opts)
+	return calculateGPA(apiClient, opts)
 }
 
 func runLogin() {

@@ -165,7 +165,7 @@ func TestRenderSubjectTableGroupsTasksUnderCategories(t *testing.T) {
 	if !strings.Contains(rendered, "Continuous Assessments") || !strings.Contains(rendered, "Quiz") {
 		t.Fatalf("renderSubjectTable output = %s, want category and task", rendered)
 	}
-	if !strings.Contains(rendered, "- 40.00%") {
+	if !strings.Contains(rendered, "40.00%") {
 		t.Fatalf("renderSubjectTable output = %s, want estimated task weight", rendered)
 	}
 }
@@ -208,7 +208,7 @@ func TestRenderSubjectTableKeepsUncategorizedTasks(t *testing.T) {
 		},
 	)
 
-	if !strings.Contains(rendered, "Uncategorized Tasks") {
+	if !strings.Contains(rendered, "Uncategorized") {
 		t.Fatalf("renderSubjectTable output = %s, want uncategorized task section", rendered)
 	}
 	if !strings.Contains(rendered, "Unmapped Quiz") || !strings.Contains(rendered, "Unknown Project Quiz") {
@@ -336,5 +336,32 @@ func TestRenderJSONReportsIncludesEstimatedSubjects(t *testing.T) {
 	}
 	if !strings.Contains(rendered, `"estimated_from_tasks"`) || !strings.Contains(rendered, "AP Chemistry") {
 		t.Fatalf("renderJSONReports output missing estimated_from_tasks:\n%s", rendered)
+	}
+}
+
+func TestRenderSubjectTableShowsHeaderAndPendingStates(t *testing.T) {
+	rendered := renderSubjectTable(
+		gpa.Subject{
+			Name:  "Math",
+			Score: 95,
+			GPA:   4.3,
+			EvaluationDetails: []models.EvaluationProject{
+				{EvaluationProjectID: 10, EvaluationProjectEName: "Continuous Assessments", Proportion: 40, Score: 90, ScoreLevel: "A-", GPA: 3.7},
+			},
+		},
+		true,
+		[]models.TaskItem{
+			{ID: 1, Name: "Pending Quiz", TotalScore: 100, CategoryID: 10},
+			{ID: 2, Name: "Notes", CategoryID: 10},
+		},
+	)
+
+	for _, want := range []string{"Item", "Weight", "Notes", "未出分 /100", "不计分"} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("renderSubjectTable output = %s, want %q", rendered, want)
+		}
+	}
+	if strings.Contains(rendered, "- -") || strings.Contains(rendered, "[90m[0m") {
+		t.Fatalf("renderSubjectTable output = %s, want no placeholder dashes", rendered)
 	}
 }

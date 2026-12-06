@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/jedib0t/go-pretty/v6/text"
 	"github.com/urfave/cli/v3"
@@ -146,6 +147,10 @@ func newScheduleShortcutCommands() []*cli.Command {
 }
 
 func scheduleCommonFlags() []cli.Flag {
+	return append(reportFlags(false), scheduleFetchFlags()...)
+}
+
+func scheduleFetchFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.BoolFlag{
 			Name:    "refresh",
@@ -160,13 +165,15 @@ func scheduleCommonFlags() []cli.Flag {
 }
 
 func scheduleDayFlags() []cli.Flag {
-	flags := scheduleCommonFlags()
-	flags = append(flags, &cli.StringFlag{
+	return append(scheduleCommonFlags(), scheduleDateFlag())
+}
+
+func scheduleDateFlag() cli.Flag {
+	return &cli.StringFlag{
 		Name:    "date",
 		Aliases: []string{"d"},
 		Usage:   "Date or weekday to view: YYYY-MM-DD, monday, 周一, today, tomorrow, +2, or 下周五",
-	})
-	return flags
+	}
 }
 
 func scheduleSelectorArg(c *cli.Command) string {
@@ -178,7 +185,11 @@ func scheduleSelectorArg(c *cli.Command) string {
 }
 
 func runScheduleFocusCommand(c *cli.Command, mode focusMode) error {
-	service, profile, err := prepareScheduleRun(c)
+	format, err := queryFormat(c)
+	if err != nil {
+		return err
+	}
+	service, profile, err := prepareScheduleRun(c, !format.machine())
 	if err != nil {
 		return err
 	}
@@ -196,12 +207,23 @@ func runScheduleFocusCommand(c *cli.Command, mode focusMode) error {
 		}
 	}
 
-	fmt.Print(renderScheduleFocus(view, mode, upcoming, service.Now()))
-	return nil
+	next := view.Next
+	if next == nil {
+		next = upcoming
+	}
+	content, err := focusOutput(format, view, mode, next, service.Now())
+	if err != nil {
+		return err
+	}
+	return emitQuery(c, format, "myxb_"+c.Name+"_"+view.Date.Format(time.DateOnly), content)
 }
 
 func runScheduleDayCommand(c *cli.Command, selector string) error {
-	service, profile, err := prepareScheduleRun(c)
+	format, err := queryFormat(c)
+	if err != nil {
+		return err
+	}
+	service, profile, err := prepareScheduleRun(c, !format.machine())
 	if err != nil {
 		return err
 	}
@@ -216,12 +238,19 @@ func runScheduleDayCommand(c *cli.Command, selector string) error {
 		return err
 	}
 
-	fmt.Print(renderScheduleDay(view))
-	return nil
+	content, err := dayOutput(format, view)
+	if err != nil {
+		return err
+	}
+	return emitQuery(c, format, "myxb_day_"+view.Date.Format(time.DateOnly), content)
 }
 
 func runScheduleWeekCommand(c *cli.Command, selector string) error {
-	service, profile, err := prepareScheduleRun(c)
+	format, err := queryFormat(c)
+	if err != nil {
+		return err
+	}
+	service, profile, err := prepareScheduleRun(c, !format.machine())
 	if err != nil {
 		return err
 	}
@@ -242,11 +271,14 @@ func runScheduleWeekCommand(c *cli.Command, selector string) error {
 		return err
 	}
 
-	if advanced {
+	if advanced && !format.machine() {
 		printInfo(gray("No classes this weekend, showing next week (this week: myxb week this)"))
 	}
-	fmt.Print(renderScheduleWeek(view))
-	return nil
+	content, err := weekOutput(format, view)
+	if err != nil {
+		return err
+	}
+	return emitQuery(c, format, "myxb_week_"+view.Begin.Format(time.DateOnly), content)
 }
 
 func runScheduleProfileCommand(c *cli.Command) error {
@@ -290,7 +322,7 @@ func runScheduleProfileCommand(c *cli.Command) error {
 
 // prepareScheduleRun loads the config once, checks for saved credentials, and
 // builds a service whose provider only logs in when the cache misses.
-func prepareScheduleRun(c *cli.Command) (*schedule.Service, string, error) {
+func prepareScheduleRun(c *cli.Command, verbose bool) (*schedule.Service, string, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to load config: %w", err)
@@ -303,7 +335,7 @@ func prepareScheduleRun(c *cli.Command) (*schedule.Service, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if isDefault {
+	if isDefault && verbose {
 		printInfo(gray("Schedule profile defaults to Standard; set it with: myxb schedule profile highschool"))
 	}
 
@@ -375,6 +407,7 @@ func renderScheduleHeader(view schedule.DayView) string {
 
 func renderScheduleDay(view schedule.DayView) string {
 	var builder strings.Builder
+	width := terminalWidth()
 
 	builder.WriteString(renderScheduleHeader(view))
 
@@ -387,11 +420,25 @@ func renderScheduleDay(view schedule.DayView) string {
 		builder.WriteString("\n")
 		builder.WriteString(yellow("No schedule items found for this day."))
 		builder.WriteString("\n")
-		return builder.String()
+		return wrapDisplay(builder.String(), width)
 	}
 
+	if width > 0 && width < 64 {
+		for _, entry := range view.Entries {
+			tag := entry.BlockLabel(view.Profile)
+			if isSameEntry(view.Current, entry) {
+				tag = "NOW"
+			}
+			if isSameEntry(view.Next, entry) {
+				tag = "NEXT"
+			}
+			builder.WriteString("\n" + renderScheduleCard(tag, entry, view.Profile, cyan))
+		}
+		return wrapDisplay(builder.String(), width)
+	}
 	t := table.NewWriter()
 	t.SetStyle(table.StyleRounded)
+	fitRoundedTable(t, width, 4, 11, 5, 5, 80, 16, 28)
 	t.AppendHeader(table.Row{"Tag", "Time", "Block", "Type", "Course", "Room", "Teacher"})
 
 	for _, entry := range view.Entries {
@@ -443,7 +490,7 @@ func renderScheduleDay(view schedule.DayView) string {
 	builder.WriteString("\n")
 	builder.WriteString(t.Render())
 	builder.WriteString("\n")
-	return builder.String()
+	return wrapDisplay(builder.String(), width)
 }
 
 // renderScheduleFocus shows the live class and what comes after it. upcoming
@@ -479,7 +526,7 @@ func renderScheduleFocus(view schedule.DayView, mode focusMode, upcoming *schedu
 		builder.WriteString("\n")
 		builder.WriteString("\n")
 		writeNext()
-		return builder.String()
+		return wrapDisplay(builder.String(), terminalWidth())
 	}
 
 	if mode == focusNow {
@@ -487,7 +534,7 @@ func renderScheduleFocus(view schedule.DayView, mode focusMode, upcoming *schedu
 		builder.WriteString("\n\n")
 	}
 	writeNext()
-	return builder.String()
+	return wrapDisplay(builder.String(), terminalWidth())
 }
 
 // humanDuration renders a coarse countdown such as "23 min", "1 h 05 min",
@@ -591,6 +638,33 @@ func renderScheduleWeek(view schedule.WeekView) string {
 		days = append(days, idx)
 	}
 
+	width := terminalWidth()
+	// Each group repeats the block column, leaving every date a readable heading.
+	if width > 0 && width < 26 {
+		for _, idx := range days {
+			builder.WriteString(plainDay(view.Days[idx]))
+		}
+		return wrapDisplay(builder.String(), width)
+	}
+	groupSize := len(days)
+	if width > 0 {
+		groupSize = max(1, (width-12)/13)
+	}
+	for len(days) > 0 {
+		count := min(groupSize, len(days))
+		cellWidth := weekCellMaxWidth
+		if width > 0 {
+			cellWidth = max(4, (width-12)/count-3)
+		}
+		builder.WriteString(renderWeekGrid(view, days[:count], cellWidth))
+		builder.WriteString("\n")
+		days = days[count:]
+	}
+	builder.WriteString(renderWeekOtherItems(view))
+	return wrapDisplay(builder.String(), width)
+}
+
+func renderWeekGrid(view schedule.WeekView, days []int, cellWidth int) string {
 	t := table.NewWriter()
 	t.SetStyle(table.StyleRounded)
 	t.Style().Format.Header = text.FormatDefault
@@ -620,15 +694,12 @@ func renderScheduleWeek(view schedule.WeekView) string {
 		}
 		row := table.Row{label}
 		for _, idx := range days {
-			row = append(row, weekCell(view.Days[idx], order))
+			row = append(row, weekCell(view.Days[idx], order, cellWidth))
 		}
 		t.AppendRow(row)
 	}
 
-	builder.WriteString(t.Render())
-	builder.WriteString("\n")
-	builder.WriteString(renderWeekOtherItems(view))
-	return builder.String()
+	return t.Render()
 }
 
 // weekRelativeLabel names the week relative to today.
@@ -656,16 +727,22 @@ func dayHasRealEntries(day schedule.DayView) bool {
 
 // weekCell renders one grid cell. Consecutive identical cells in a column are
 // merged by the table, so a double period shows up once.
-func weekCell(day schedule.DayView, order int) string {
+func weekCell(day schedule.DayView, order, width int) string {
 	var lines []string
 	for _, entry := range day.Entries {
 		if entry.IsFreeBlock || entry.Order != order {
 			continue
 		}
 
-		name := truncateForWeekCell(abbreviateCourseName(asciiDisplayText(entry.CourseName())))
+		name := asciiDisplayText(entry.CourseName())
+		current := isSameEntry(day.Current, entry)
+		nameWidth := width
+		if current {
+			nameWidth -= 2
+		}
+		name = truncateForWeekCell(abbreviateCourseName(name, nameWidth), nameWidth)
 		switch {
-		case isSameEntry(day.Current, entry):
+		case current:
 			name = bold(green("> " + name))
 		case entry.ScheduleType == 3:
 			name = magenta(name)
@@ -674,7 +751,7 @@ func weekCell(day schedule.DayView, order int) string {
 		}
 		lines = append(lines, name)
 
-		if room := truncateForWeekCell(asciiDisplayText(entry.Location)); room != "" {
+		if room := truncateForWeekCell(asciiDisplayText(entry.Location), width); room != "" {
 			lines = append(lines, gray(room))
 		}
 	}
@@ -766,8 +843,8 @@ var courseNameReplacements = []struct{ long, short string }{
 
 // abbreviateCourseName applies the replacements only when the name would not
 // fit a week cell, so short names stay untouched.
-func abbreviateCourseName(name string) string {
-	if displayWidth(name) <= weekCellMaxWidth {
+func abbreviateCourseName(name string, width int) string {
+	if ansi.StringWidth(name) <= width {
 		return name
 	}
 	for _, r := range courseNameReplacements {
@@ -776,38 +853,17 @@ func abbreviateCourseName(name string) string {
 	return name
 }
 
-func displayWidth(text string) int {
-	width := 0
-	for _, r := range text {
-		if isWideRune(r) {
-			width += 2
-		} else {
-			width++
-		}
-	}
-	return width
-}
-
 // truncateForWeekCell keeps week-grid cells narrow, cutting on a display-width
 // budget so CJK names are truncated fairly. ASCII names prefer a word
 // boundary when one sits near the cut.
-func truncateForWeekCell(text string) string {
-	if displayWidth(text) <= weekCellMaxWidth {
+func truncateForWeekCell(text string, width int) string {
+	if ansi.StringWidth(text) <= width {
 		return text
 	}
-
-	width := 0
-	for idx, r := range text {
-		runeWidth := 1
-		if isWideRune(r) {
-			runeWidth = 2
-		}
-		if width+runeWidth > weekCellMaxWidth-len(weekCellEllipsis) {
-			return trimToWordBoundary(text[:idx]) + weekCellEllipsis
-		}
-		width += runeWidth
+	if width <= len(weekCellEllipsis) {
+		return ansi.Truncate(text, width, "")
 	}
-	return text
+	return trimToWordBoundary(ansi.Truncate(text, width-len(weekCellEllipsis), "")) + weekCellEllipsis
 }
 
 // trimToWordBoundary falls back to the last separator when it is close to the
@@ -818,21 +874,6 @@ func trimToWordBoundary(prefix string) string {
 		return trimmed[:sep]
 	}
 	return trimmed
-}
-
-func isWideRune(r rune) bool {
-	switch {
-	case r >= 0x1100 && r <= 0x115F, // Hangul Jamo
-		r >= 0x2E80 && r <= 0xA4CF, // CJK radicals through Yi
-		r >= 0xAC00 && r <= 0xD7A3, // Hangul syllables
-		r >= 0xF900 && r <= 0xFAFF, // CJK compatibility ideographs
-		r >= 0xFE30 && r <= 0xFE4F, // CJK compatibility forms
-		r >= 0xFF00 && r <= 0xFF60, // fullwidth forms
-		r >= 0xFFE0 && r <= 0xFFE6:
-		return true
-	default:
-		return false
-	}
 }
 
 func isSameEntry(entry *schedule.Entry, candidate schedule.Entry) bool {

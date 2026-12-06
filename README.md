@@ -55,7 +55,7 @@ This will:
 Useful flags:
 
 - `-t, --tasks` - include detailed task rows, with task category and estimated subject-weight contribution when safely inferable
-- `-f, --formatted` - choose output format only; bare `-f` defaults to `table`
+- `-f, --format, --formatted` - choose the report format. Bare `-f` defaults to `table`.
 - `-c, --clean` - suppress banner, prompts, progress, and other human-oriented output; without `-s`, defaults to the current semester
 - `-s, --semester` - select semester(s) without interactive prompts
 - `-e, --export` - export output to Desktop by default, or to a directory / file path
@@ -81,7 +81,7 @@ Examples:
 Formatted output modes:
 
 - `table` - default formatted mode; readable aligned text blocks
-- `plain` - concise sectioned text
+- `plain` - unformatted text with full subject and task names
 - `markdown` / `md` - markdown headings and bullets
 - `json` - structured JSON output
 
@@ -96,10 +96,9 @@ Semester selector formats:
 
 Semester selection behavior:
 
-- without `-s`, the CLI prompts you to choose a semester interactively
+- in the interactive display, the CLI prompts for a semester when `-s` is omitted
 - with `-c` but without `-s`, the CLI skips prompts and uses `current`
-- for automation or scripting, prefer passing both `-c` and `-s`
-- `-f` only changes the report format; it does not suppress the banner or prompts
+- JSON and plain output automatically select the current semester and suppress prompts, progress, and update notices. Pass `-s` to select another semester.
 
 Export path behavior:
 
@@ -107,6 +106,23 @@ Export path behavior:
 - an existing file path overwrites that file
 - a new directory path should end with `/` or `\\`
 - any other non-existent path is treated as a file path
+
+### Agent and script output
+
+After the initial `myxb login`, GPA, attendance, and the day, week, now and next timetable queries accept `--json` and `--plain`. JSON writes one document to standard output. Plain writes text with full names and times. Errors go to standard error and return a nonzero status. Set `MYXB_FORMAT=json` or `MYXB_FORMAT=plain` for an agent process. An explicit format flag overrides the environment.
+
+```bash
+myxb day today --json -o today.json
+myxb day tomorrow --plain
+myxb week this --json
+myxb next --plain
+myxb gpa --json --semester current
+myxb attendance --json
+```
+
+`-o FILE` or `--export DIR` writes the same report that is printed. Bare `-e` uses the Desktop. Timetable and attendance exports default to JSON. For example, exporting a day to a directory creates `myxb_day_YYYY-MM-DD.json`.
+
+Day JSON contains `date`, `profile`, `entries`, `current` and `next`. Each entry carries its full course name, block, time range (RFC 3339 with UTC offset), room (`location`), teachers and free-block status. An empty day has `entries: []`. Missing current and next classes are `null`. Week JSON includes all seven days. The focus queries can return a next class on a later date.
 
 ### Commands
 
@@ -228,7 +244,7 @@ Notes:
 - `myxb schedule` (aliases `s`, `cal`, `calendar`) defaults to the week grid; `myxb day` shows one day's full table with `NOW` / `NEXT` markers and untruncated course names
 - `myxb now` / `myxb next` show countdowns (`Ends in 20 min`, `Starts in 2 h 05 min`); once today has nothing left, `next` scans up to two weeks ahead for the first class and shows it with its weekday
 - On a Saturday/Sunday without classes, `myxb week` and `myxb ics` automatically show/export next week instead (make-up school days keep the current week); `myxb week this` always forces the current week
-- Week-grid cells show the course (and room); long names are first abbreviated (Chemistry → Chem, Computer Science → CS, ...) and then truncated if still too wide — use `myxb day <selector>` for full names
+- The week grid fits the terminal width and repeats the block column when it splits dates into groups. Day, GPA and attendance tables also fit the available width. When piping human output, set `COLUMNS` to request a width. Machine output always retains full names.
 - Empty weekend columns are hidden from the week grid unless they hold something (for example 调休 make-up classes); back-to-back double periods render as one merged cell
 - Selectors accept `YYYY-MM-DD`, English weekdays, Chinese weekdays, `today`, `tomorrow`, `yesterday`, `+N`/`-N` (days for `day`, weeks for `week`), `next <weekday>`, `下周一`-style next-week names, and `next week` / `下周` / `last week` / `上周`
 - Without a saved profile, timetable commands default to `standard` and print a hint; set one permanently with `myxb schedule profile standard` or `myxb schedule profile highschool`

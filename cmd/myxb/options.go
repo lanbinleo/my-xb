@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -67,20 +68,83 @@ func parseGPACommandOptions(c *cli.Command) (gpaCommandOptions, error) {
 		Clean:            c.Bool("clean"),
 		Format:           formatHuman,
 		SemesterSelector: strings.TrimSpace(c.String("semester")),
-		ExportTarget:     strings.TrimSpace(c.String("export")),
+		ExportTarget:     exportTarget(c),
 		RefreshTaskCache: c.Bool("refresh-cache"),
 	}
 
-	format, err := parseOutputFormat(strings.TrimSpace(strings.ToLower(c.String("formatted"))))
+	format, err := selectedFormat(c)
 	if err != nil {
 		return gpaCommandOptions{}, err
 	}
 	opts.Format = format
+	opts.Clean = opts.Clean || format.machine()
 	if opts.ExportTarget != "" {
 		opts.ExportEnabled = true
 	}
 
 	return opts, nil
+}
+
+func (f outputFormat) machine() bool { return f == formatJSON || f == formatPlain }
+
+func reportFlags(hidden bool) []cli.Flag {
+	return []cli.Flag{
+		&cli.StringFlag{Name: "formatted", Aliases: []string{"f", "format"}, Usage: "Report format: json, plain or table (GPA also supports markdown)", Local: true, Hidden: hidden},
+		&cli.BoolFlag{Name: "json", Usage: "Output one JSON document for automation", Local: true, Hidden: hidden},
+		&cli.BoolFlag{Name: "plain", Usage: "Output unformatted text for automation", Local: true, Hidden: hidden},
+		&cli.StringFlag{Name: "export", Aliases: []string{"e", "o", "output"}, Usage: "Also write the report to a file or directory (bare -e uses Desktop)", Local: true, Hidden: hidden},
+	}
+}
+
+func selectedFormat(c *cli.Command) (outputFormat, error) {
+	selected := ""
+	for _, cmd := range c.Lineage() {
+		for _, name := range []string{"formatted", "json", "plain"} {
+			if !cmd.IsSet(name) {
+				continue
+			}
+			value := name
+			if name == "formatted" {
+				value = strings.ToLower(strings.TrimSpace(cmd.String(name)))
+			} else if !cmd.Bool(name) {
+				continue
+			}
+			if selected != "" && selected != value {
+				return "", fmt.Errorf("conflicting report formats %q and %q", selected, value)
+			}
+			selected = value
+		}
+	}
+	if selected == "" {
+		selected = strings.ToLower(strings.TrimSpace(os.Getenv("MYXB_FORMAT")))
+	}
+	return parseOutputFormat(selected)
+}
+
+func exportTarget(c *cli.Command) string {
+	for _, cmd := range c.Lineage() {
+		if cmd.IsSet("export") {
+			return strings.TrimSpace(cmd.String("export"))
+		}
+	}
+	return ""
+}
+
+func queryFormat(c *cli.Command) (outputFormat, error) {
+	format, err := selectedFormat(c)
+	if err != nil {
+		return "", err
+	}
+	if format == formatMarkdown {
+		return "", fmt.Errorf("this command supports table, plain or json")
+	}
+	if format == formatHuman && exportTarget(c) != "" {
+		format = formatJSON
+	}
+	if format.machine() {
+		skipUpdateCheck = true
+	}
+	return format, nil
 }
 
 func parseOutputFormat(value string) (outputFormat, error) {

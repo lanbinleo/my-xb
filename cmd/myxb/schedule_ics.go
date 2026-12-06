@@ -36,7 +36,7 @@ func newScheduleICSShortcutCommand() *cli.Command {
 }
 
 func scheduleICSFlags() []cli.Flag {
-	flags := scheduleDayFlags()
+	flags := append(scheduleFetchFlags(), scheduleDateFlag())
 	flags = append(flags,
 		&cli.StringFlag{
 			Name:    "output",
@@ -52,7 +52,7 @@ func scheduleICSFlags() []cli.Flag {
 }
 
 func runScheduleICSCommand(c *cli.Command, selector string) error {
-	service, profile, err := prepareScheduleRun(c)
+	service, profile, err := prepareScheduleRun(c, true)
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 type semesterReport struct {
@@ -88,28 +90,23 @@ type jsonEvaluationProject struct {
 	Children   []jsonEvaluationProject `json:"children,omitempty"`
 }
 
-func calculateGPA(apiClient *api.API, opts gpaCommandOptions) {
+func calculateGPA(apiClient *api.API, opts gpaCommandOptions) error {
 	reports, err := collectSemesterReports(apiClient, opts)
 	if err != nil {
-		printError(err.Error())
-		os.Exit(1)
+		return err
 	}
 
 	rendered, err := renderSemesterReports(reports, opts)
 	if err != nil {
-		printError(err.Error())
-		os.Exit(1)
+		return err
 	}
 
-	fmt.Print(rendered)
-	if !strings.HasSuffix(rendered, "\n") {
-		fmt.Println()
-	}
-
+	rendered = strings.TrimRight(rendered, "\n") + "\n"
 	if err := maybeExportOutput(rendered, reports, opts); err != nil {
-		printError(err.Error())
-		os.Exit(1)
+		return err
 	}
+	_, err = fmt.Print(rendered)
+	return err
 }
 
 func collectSemesterReports(apiClient *api.API, opts gpaCommandOptions) ([]semesterReport, error) {
@@ -494,7 +491,7 @@ func currentSemester(semesters []models.Semester) *models.Semester {
 func renderSemesterReports(reports []semesterReport, opts gpaCommandOptions) (string, error) {
 	switch opts.Format {
 	case formatTable:
-		return renderTableReports(reports, opts), nil
+		return wrapDisplay(renderTableReports(reports, opts), terminalWidth()), nil
 	case formatPlain:
 		return renderPlainReports(reports, opts), nil
 	case formatMarkdown:
@@ -502,7 +499,7 @@ func renderSemesterReports(reports []semesterReport, opts gpaCommandOptions) (st
 	case formatJSON:
 		return renderJSONReports(reports, opts)
 	default:
-		return renderHumanReports(reports, opts), nil
+		return wrapDisplay(renderHumanReports(reports, opts), terminalWidth()), nil
 	}
 }
 
@@ -530,13 +527,18 @@ func renderHumanReports(reports []semesterReport, opts gpaCommandOptions) string
 
 func renderHumanSummary(report semesterReport, opts gpaCommandOptions) string {
 	var out strings.Builder
+	ruleWidth := 45
+	if width := terminalWidth(); width > 0 {
+		ruleWidth = min(ruleWidth, width)
+	}
+	rule := strings.Repeat("-", ruleWidth)
 	if !opts.suppressProgress() {
 		out.WriteString(blue("i"))
 		out.WriteString(" Calculating final GPA...\n")
 	}
 
 	out.WriteString("\n")
-	out.WriteString(strings.Repeat("-", 45))
+	out.WriteString(rule)
 	out.WriteString("\n")
 
 	if math.IsNaN(report.Result.WeightedGPA) {
@@ -587,7 +589,7 @@ func renderHumanSummary(report semesterReport, opts gpaCommandOptions) string {
 			diffStr := color(fmt.Sprintf("(%s%.2f)", sign, diff))
 			out.WriteString(fmt.Sprintf("%s %.2f %s\n", bold("Official GPA:"), *report.OfficialGPA, diffStr))
 
-			out.WriteString(strings.Repeat("-", 45))
+			out.WriteString(rule)
 			out.WriteString(fmt.Sprintf("\n\n%s%.2f%s\n%s\n%s\n%s\n",
 				bold("Hi! We found a discrepancy of "),
 				diff,
@@ -597,16 +599,16 @@ func renderHumanSummary(report semesterReport, opts gpaCommandOptions) string {
 				"Thank you!"))
 		} else {
 			out.WriteString(fmt.Sprintf("%s %.2f\n", bold("Official GPA:"), *report.OfficialGPA))
-			out.WriteString(strings.Repeat("-", 45))
+			out.WriteString(rule)
 		}
 	} else if report.OfficialGPAErr != nil {
 		out.WriteString(yellow("Official GPA unavailable: " + report.OfficialGPAErr.Error()))
 		out.WriteString("\n")
-		out.WriteString(strings.Repeat("-", 45))
+		out.WriteString(rule)
 	} else {
 		out.WriteString(gray("Official GPA not yet published"))
 		out.WriteString("\n")
-		out.WriteString(strings.Repeat("-", 45))
+		out.WriteString(rule)
 	}
 
 	out.WriteString("\n")
@@ -739,25 +741,27 @@ func renderPlainReports(reports []semesterReport, opts gpaCommandOptions) string
 			}
 		}
 		for _, subject := range report.Subjects {
-			out.WriteString("\n[" + asciiDisplayText(subject.Name) + "]\n")
-			out.WriteString(fmt.Sprintf("Score: %.1f\n", subject.Score))
-			out.WriteString(fmt.Sprintf("Level: %s\n", getScoreLevel(subject)))
-			out.WriteString(fmt.Sprintf("GPA: %.2f\n", subject.GPA))
-			out.WriteString(fmt.Sprintf("Type: %s\n", subjectTypeLabel(subject)))
+			if math.IsNaN(subject.Score) {
+				fmt.Fprintf(&out, "\n%s has no published score.\n", subject.Name)
+			} else {
+				fmt.Fprintf(&out, "\n%s (%s) scored %.1f, grade %s, with a GPA of %.2f.\n", subject.Name, subjectTypeLabel(subject), subject.Score, getScoreLevel(subject), subject.GPA)
+			}
 			if opts.ShowTasks {
-				out.WriteString("\nTasks:\n")
 				for _, task := range report.TasksBySubject[subject.ID] {
-					out.WriteString(fmt.Sprintf("- %s | %s | %s", asciiDisplayText(task.Name), taskStatusCode(task), taskScoreDisplaySpaced(task)))
+					fmt.Fprintf(&out, "Task %s is %s", task.Name, taskStatusCode(task))
+					if taskHasScore(task) {
+						fmt.Fprintf(&out, " with a score of %s", taskScoreDisplaySpaced(task))
+					}
 					if pct := taskPctDisplay(task); pct != "-" {
-						out.WriteString(" | " + pct + "%")
+						out.WriteString(" (" + pct + "%)")
 					}
 					if category := taskCategoryDisplay(task); category != "-" {
-						out.WriteString(" | " + category)
+						out.WriteString(" in " + category)
 					}
 					if weight := taskWeightDisplay(task); weight != "-" {
-						out.WriteString(" | est. weight " + weight)
+						out.WriteString(", estimated weight " + weight)
 					}
-					out.WriteString("\n")
+					out.WriteString(".\n")
 				}
 			}
 		}
@@ -986,14 +990,15 @@ func subjectTypeLabel(subject gpa.Subject) string {
 }
 
 func paddedColumns(widths []int, values []string) string {
+	if w := terminalWidth(); w > 0 {
+		fitWidths(widths, w-2*(len(widths)-1))
+	}
 	parts := make([]string, 0, len(values))
 	for idx, value := range values {
 		text := value
 		if idx < len(widths) {
-			if len(text) > widths[idx] {
-				text = text[:widths[idx]]
-			}
-			text = text + strings.Repeat(" ", widths[idx]-len(text))
+			text = ansi.Truncate(text, widths[idx], "")
+			text += strings.Repeat(" ", widths[idx]-ansi.StringWidth(text))
 		}
 		parts = append(parts, text)
 	}

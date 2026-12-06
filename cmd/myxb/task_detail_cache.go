@@ -320,10 +320,3 @@ func taskWeightDisplay(task models.TaskItem) string {
 	}
 	return fmt.Sprintf("%.2f%%", *task.EstimatedSubjectWeight)
 }
-
-func taskEstimatedWeightDisplay(task models.TaskItem) string {
-	if task.EstimatedSubjectWeight == nil {
-		return "- -"
-	}
-	return fmt.Sprintf("- %.2f%%", *task.EstimatedSubjectWeight)
-}

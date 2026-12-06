@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/urfave/cli/v3"
 )
 
 func maybeExportOutput(content string, reports []semesterReport, opts gpaCommandOptions) error {
@@ -18,12 +20,8 @@ func maybeExportOutput(content string, reports []semesterReport, opts gpaCommand
 		return err
 	}
 
-	if err := os.MkdirAll(filepath.Dir(exportPath), 0755); err != nil {
-		return fmt.Errorf("failed to create export directory: %w", err)
-	}
-
-	if err := os.WriteFile(exportPath, []byte(content), 0644); err != nil {
-		return fmt.Errorf("failed to export output: %w", err)
+	if err := writeExportFile(exportPath, content); err != nil {
+		return err
 	}
 
 	if opts.showHumanChrome() {
@@ -35,7 +33,17 @@ func maybeExportOutput(content string, reports []semesterReport, opts gpaCommand
 }
 
 func resolveExportPath(reports []semesterReport, opts gpaCommandOptions) (string, error) {
-	target := opts.ExportTarget
+	return namedExportPath(opts.ExportTarget, defaultExportFilename(reports, opts))
+}
+
+func writeExportFile(path, content string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(content), 0600)
+}
+
+func namedExportPath(target, filename string) (string, error) {
 	defaultDesktopTarget := target == "" || target == "__desktop__"
 	if defaultDesktopTarget {
 		home, err := os.UserHomeDir()
@@ -48,12 +56,12 @@ func resolveExportPath(reports []semesterReport, opts gpaCommandOptions) (string
 	info, err := os.Stat(target)
 	switch {
 	case err == nil && info.IsDir():
-		return filepath.Join(target, defaultExportFilename(reports, opts)), nil
+		return filepath.Join(target, filename), nil
 	case err == nil && !info.IsDir():
 		return target, nil
 	case os.IsNotExist(err):
 		if defaultDesktopTarget || isExplicitDirectoryPath(target) {
-			return filepath.Join(target, defaultExportFilename(reports, opts)), nil
+			return filepath.Join(target, filename), nil
 		}
 		return target, nil
 	default:
@@ -75,7 +83,30 @@ func defaultExportFilename(reports []semesterReport, opts gpaCommandOptions) str
 		formatName = string(opts.Format)
 	}
 
-	return fmt.Sprintf("myxb_%s_%s_%s.txt", scope, formatName, stamp)
+	ext := "txt"
+	if opts.Format == formatJSON {
+		ext = "json"
+	}
+	return fmt.Sprintf("myxb_%s_%s_%s.%s", scope, formatName, stamp, ext)
+}
+
+func emitQuery(c *cli.Command, format outputFormat, filename, content string) error {
+	content = strings.TrimRight(content, "\n") + "\n"
+	if target := exportTarget(c); target != "" {
+		ext := ".txt"
+		if format == formatJSON {
+			ext = ".json"
+		}
+		path, err := namedExportPath(target, filename+ext)
+		if err != nil {
+			return err
+		}
+		if err := writeExportFile(path, content); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Print(content)
+	return err
 }
 
 func isExplicitDirectoryPath(path string) bool {
